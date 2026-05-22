@@ -1,0 +1,108 @@
+# =============================================================================
+# Phoenix AaaS — Worker Topology Configuration
+# =============================================================================
+
+# Worker types and their resource requirements
+worker_types:
+  llm_inference:
+    description: "Handles llama-cpp-python model inference"
+    replicas:
+      min: 1
+      max: 8
+      default: 2
+    resources:
+      cpu: "4"
+      memory: "8Gi"
+      gpu: 1
+      gpu_memory: "6Gi"
+    queue: "phoenix:llm:requests"
+    concurrency: 1
+    timeout_seconds: 120
+    health_check:
+      interval: 30
+      endpoint: "/health"
+
+  embedding:
+    description: "Handles SentenceTransformers embedding generation"
+    replicas:
+      min: 1
+      max: 4
+      default: 1
+    resources:
+      cpu: "2"
+      memory: "4Gi"
+      gpu: 0
+    queue: "phoenix:embedding:requests"
+    concurrency: 4
+    timeout_seconds: 30
+    health_check:
+      interval: 15
+      endpoint: "/health"
+
+  graph_executor:
+    description: "Executes MoE routing graph and aggregation"
+    replicas:
+      min: 2
+      max: 16
+      default: 4
+    resources:
+      cpu: "1"
+      memory: "2Gi"
+      gpu: 0
+    queue: "phoenix:graph:requests"
+    concurrency: 10
+    timeout_seconds: 60
+    health_check:
+      interval: 10
+      endpoint: "/health"
+
+# Auto-scaling policies
+autoscaling:
+  enabled: true
+  metrics:
+    - type: queue_depth
+      target: 10
+      scale_up_threshold: 20
+      scale_down_threshold: 2
+      cooldown_seconds: 60
+    - type: cpu_utilization
+      target: 70
+      scale_up_threshold: 85
+      scale_down_threshold: 30
+    - type: gpu_utilization
+      target: 80
+      scale_up_threshold: 90
+      scale_down_threshold: 20
+      applies_to: [llm_inference]
+
+# Redis Streams configuration for inter-worker communication
+redis_streams:
+  url: "redis://redis:6379/0"
+  consumer_group: "phoenix-workers"
+  topics:
+    llm_requests: "phoenix:llm:requests"
+    llm_responses: "phoenix:llm:responses"
+    embedding_requests: "phoenix:embedding:requests"
+    embedding_responses: "phoenix:embedding:responses"
+    graph_requests: "phoenix:graph:requests"
+    graph_responses: "phoenix:graph:responses"
+    # Per-tenant isolation
+    tenant_prefix: "phoenix:tenant:{tenant_id}"
+    # Per-expert routing
+    expert_prefix: "phoenix:expert:{expert_name}"
+  max_stream_length: 100000
+  message_ttl_seconds: 3600
+  acknowledgment_timeout: 30000
+
+# Load balancing
+load_balancing:
+  strategy: "affinity_weighted"
+  # Prefer workers with cached model weights
+  gpu_affinity_weight: 0.4
+  queue_depth_weight: 0.3
+  latency_weight: 0.3
+  # Sticky sessions for KV cache efficiency
+  sticky_sessions:
+    enabled: true
+    ttl_seconds: 300
+    key: "tenant_id:expert_name"

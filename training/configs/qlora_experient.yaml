@@ -1,0 +1,89 @@
+# =============================================================================
+# Phoenix AaaS — QLoRA Fine-Tuning Configuration
+# Per-expert fine-tuning with quantized LoRA adapters
+# =============================================================================
+
+base_model: ./models/llama-3-8b-Q4_K_M.gguf
+output_dir: ./models/adapters/{expert_name}
+
+# QLoRA parameters
+qlora:
+  bits: 4
+  quant_type: nf4
+  double_quant: true
+  lora_r: 64
+  lora_alpha: 128
+  lora_dropout: 0.05
+  lora_target_modules:
+    - q_proj
+    - k_proj
+    - v_proj
+    - o_proj
+    - gate_proj
+    - up_proj
+    - down_proj
+
+# Training hyperparameters
+training:
+  num_epochs: 3
+  per_device_batch_size: 4
+  gradient_accumulation_steps: 4
+  learning_rate: 2.0e-4
+  lr_scheduler_type: cosine
+  warmup_ratio: 0.1
+  weight_decay: 0.01
+  max_grad_norm: 1.0
+  fp16: false
+  bf16: true
+  gradient_checkpointing: true
+  optim: paged_adamw_8bit
+
+# Expert-specific configurations
+experts:
+  executive_assistant:
+    dataset: training/datasets/executive_assistant.jsonl
+    context_length: 4096
+    eval_split: 0.1
+    system_prompt_prefix: "Eres un asistente ejecutivo de alto nivel."
+    specialization_weight: 1.2
+  
+  logistics:
+    dataset: training/datasets/logistics.jsonl
+    context_length: 6144
+    eval_split: 0.1
+    system_prompt_prefix: "Eres un experto en logística y supply chain."
+    specialization_weight: 1.3
+  
+  data_analysis:
+    dataset: training/datasets/data_analysis.jsonl
+    context_length: 8192
+    eval_split: 0.1
+    system_prompt_prefix: "Eres un analista de datos senior."
+    specialization_weight: 1.1
+  
+  risk_compliance:
+    dataset: training/datasets/risk_compliance.jsonl
+    context_length: 4096
+    eval_split: 0.1
+    system_prompt_prefix: "Eres un oficial de riesgo y compliance."
+    specialization_weight: 1.4
+  
+  strategic_planning:
+    dataset: training/datasets/strategic_planning.jsonl
+    context_length: 8192
+    eval_split: 0.1
+    system_prompt_prefix: "Eres un consultor estratégico senior."
+    specialization_weight: 1.0
+
+# Federated learning
+federated:
+  enabled: true
+  rounds: 10
+  local_epochs: 1
+  min_clients: 3
+  aggregation: fedavg
+  differential_privacy:
+    enabled: true
+    epsilon: 8.0
+    delta: 1.0e-5
+    max_grad_norm: 1.0

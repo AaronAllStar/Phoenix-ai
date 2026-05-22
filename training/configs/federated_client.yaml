@@ -1,0 +1,45 @@
+# =============================================================================
+# Phoenix AaaS — Federated Learning Client Configuration
+# =============================================================================
+
+server:
+  host: phoenix-fl-server
+  port: 8443
+  tls:
+    enabled: true
+    cert: ./certs/client.pem
+    key: ./certs/client-key.pem
+    ca: ./certs/ca.pem
+
+client:
+  tenant_id: "${TENANT_ID}"
+  expert_name: "${EXPERT_NAME}"
+  local_data_path: ./data/tenant/{tenant_id}/training
+  model_path: ./models/adapters/{expert_name}
+  
+  # Privacy guarantees
+  privacy:
+    differential_privacy:
+      enabled: true
+      noise_multiplier: 1.1
+      max_grad_norm: 1.0
+      epsilon: 8.0
+      delta: 1.0e-5
+    secure_aggregation:
+      enabled: true
+      threshold: 3
+    
+  # Local training
+  local_training:
+    epochs: 1
+    batch_size: 4
+    learning_rate: 2.0e-4
+    min_samples: 100
+    max_samples: 10000
+    
+  # Communication
+  communication:
+    compression: true
+    compression_ratio: 0.01
+    timeout_seconds: 300
+    retry_attempts: 3

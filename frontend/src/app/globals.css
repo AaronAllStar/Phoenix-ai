@@ -1,0 +1,112 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@import url("https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap");
+
+:root {
+  --phoenix-50: #fef3f2;
+  --phoenix-100: #fee4e2;
+  --phoenix-500: #ef4444;
+  --phoenix-600: #dc2626;
+  --navy-50: #f0f4f8;
+  --navy-100: #d9e2ec;
+  --navy-900: #102a43;
+  --navy-950: #0a1929;
+}
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+body {
+  font-family: "Inter", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #bcccdc;
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #829ab1;
+}
+
+@layer base {
+  h1 {
+    @apply text-2xl font-bold tracking-tight;
+  }
+  h2 {
+    @apply text-xl font-semibold tracking-tight;
+  }
+  h3 {
+    @apply text-lg font-semibold;
+  }
+}
+
+@layer components {
+  .phoenix-gradient {
+    @apply bg-gradient-to-r from-phoenix-600 via-phoenix-500 to-orange-500;
+  }
+
+  .glass-card {
+    @apply rounded-xl border border-white/20 bg-white/80 shadow-sm backdrop-blur-sm;
+  }
+
+  .status-pulse {
+    @apply relative;
+  }
+
+  .status-pulse::after {
+    content: "";
+    @apply absolute inset-0 rounded-full animate-ping opacity-20;
+    background: inherit;
+  }
+}
+
+@layer utilities {
+  .text-gradient-phoenix {
+    @apply bg-gradient-to-r from-phoenix-600 to-phoenix-400 bg-clip-text text-transparent;
+  }
+
+  .animate-slide-up {
+    animation: slideUp 0.3s ease-out;
+  }
+
+  .animate-fade-in {
+    animation: fadeIn 0.2s ease-out;
+  }
+}
+
+@keyframes slideUp {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}

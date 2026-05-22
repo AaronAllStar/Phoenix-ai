@@ -1,0 +1,349 @@
+# =============================================================================
+# Phoenix AaaS — Docker Compose (dev / test / prod profiles)
+# =============================================================================
+# Usage:
+#   docker compose up                          → dev profile (CPU, small model)
+#   docker compose --profile test up           → test profile (mocked LLM)
+#   docker compose --profile prod up           → prod profile (GPU, full model)
+#   docker compose --profile worker up         → with dedicated inference worker
+# =============================================================================
+
+x-common-env: &common-env
+  DATABASE_URL: postgresql+asyncpg://phoenix:${POSTGRES_PASSWORD:-phoenix}@postgres:5432/phoenix_aas
+  REDIS_URL: redis://redis:6379/0
+  JWT_SECRET_KEY: ${JWT_SECRET_KEY:-dev-secret-change-in-production}
+  APP_ENV: ${APP_ENV:-development}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+
+x-healthcheck-pg: &healthcheck-pg
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -U phoenix -d phoenix_aas"]
+    interval: 5s
+    timeout: 5s
+    retries: 10
+    start_period: 10s
+
+x-healthcheck-redis: &healthcheck-redis
+  healthcheck:
+    test: ["CMD", "redis-cli", "ping"]
+    interval: 5s
+    timeout: 5s
+    retries: 10
+    start_period: 5s
+
+services:
+  # ==========================================================================
+  # INFRASTRUCTURE
+  # ==========================================================================
+
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: phoenix-postgres
+    environment:
+      POSTGRES_DB: phoenix_aas
+      POSTGRES_USER: phoenix
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-phoenix}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./scripts/init-db.sh:/docker-entrypoint-initdb.d/01-init-db.sh:ro
+    <<: *healthcheck-pg
+    networks:
+      - phoenix-net
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    container_name: phoenix-redis
+    command: redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redisdata:/data
+    <<: *healthcheck-redis
+    networks:
+      - phoenix-net
+    restart: unless-stopped
+
+  # ==========================================================================
+  # FRONTEND — Next.js UI
+  # ==========================================================================
+
+  phoenix-ui:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: phoenix-ui
+    environment:
+      NEXT_PUBLIC_API_URL: http://phoenix-api:8000
+      NEXT_PUBLIC_WS_URL: ws://phoenix-api:8000
+    ports:
+      - "3000:3000"
+    depends_on:
+      - phoenix-api
+    networks:
+      - phoenix-net
+    restart: unless-stopped
+    profiles:
+      - dev
+      - prod
+
+  # ==========================================================================
+  # APPLICATION — Development profile (default)
+  # ==========================================================================
+
+  phoenix-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: app-cpu
+    container_name: phoenix-api
+    env_file:
+      - .env.dev
+    environment:
+      <<: *common-env
+      LLM_MODEL_PATH: /models/llama-3-8b-Q4_K_M.gguf
+      LLM_N_GPU_LAYERS: 0
+      LLM_N_CTX: 4096
+      EMBEDDING_MODEL_NAME: all-MiniLM-L6-v2
+    expose:
+      - "8000"
+    volumes:
+      - ./src:/app/src:ro
+      - models:/models
+      - huggingface-cache:/root/.cache/huggingface
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      phoenix-net:
+        aliases:
+          - phoenix-api-service
+    restart: unless-stopped
+    profiles:
+      - dev
+
+  # ==========================================================================
+  # APPLICATION — Test profile (mocked LLM)
+  # ==========================================================================
+
+  phoenix-api-test:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: app-test
+    container_name: phoenix-api-test
+    environment:
+      <<: *common-env
+      APP_ENV: test
+      LLM_USE_MOCK: "1"
+      EMBEDDING_USE_MOCK: "1"
+    expose:
+      - "8000"
+    volumes:
+      - ./src:/app/src:ro
+      - ./tests:/app/tests:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      phoenix-net:
+        aliases:
+          - phoenix-api-service
+    profiles:
+      - test
+
+  # ==========================================================================
+  # APPLICATION — Production profile (GPU)
+  # ==========================================================================
+
+  phoenix-api-prod:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: app-gpu
+    container_name: phoenix-api-prod
+    env_file:
+      - .env.prod
+    environment:
+      <<: *common-env
+      APP_ENV: production
+      LLM_MODEL_PATH: /models/llama-3-70b-Q4_K_M.gguf
+      LLM_N_GPU_LAYERS: -1
+      LLM_N_CTX: 16384
+      LLM_N_THREADS: 16
+    expose:
+      - "8000"
+    volumes:
+      - models:/models
+      - huggingface-cache:/root/.cache/huggingface
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      phoenix-net:
+        aliases:
+          - phoenix-api-service
+    profiles:
+      - prod
+
+  # ==========================================================================
+  # INFERENCE WORKER — Separate process for heavy inference
+  # ==========================================================================
+
+  phoenix-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: app-cpu
+    container_name: phoenix-worker
+    env_file:
+      - .env.dev
+    environment:
+      <<: *common-env
+      WORKER_MODE: "1"
+      LLM_MODEL_PATH: /models/llama-3-8b-Q4_K_M.gguf
+    volumes:
+      - ./src:/app/src:ro
+      - models:/models
+      - huggingface-cache:/root/.cache/huggingface
+    command: ["python", "-m", "phoenix.worker"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - phoenix-net
+    profiles:
+      - worker
+
+  # ==========================================================================
+  # MODEL PROVISIONER — Downloads models on first run
+  # ==========================================================================
+
+  model-provisioner:
+    image: curlimages/curl:latest
+    container_name: phoenix-model-provisioner
+    volumes:
+      - models:/models
+      - ./scripts/download-models.sh:/scripts/download-models.sh:ro
+    entrypoint: ["/bin/sh", "/scripts/download-models.sh"]
+    networks:
+      - phoenix-net
+    profiles:
+      - provision
+
+  # ==========================================================================
+  # MONITORING & OBSERVABILITY
+  # ==========================================================================
+
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: phoenix-prometheus
+    volumes:
+      - ./docker/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "9090:9090"
+    networks:
+      - phoenix-net
+    profiles:
+      - admin
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: phoenix-grafana
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+    volumes:
+      - ./docker/monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "3001:3000"
+    depends_on:
+      - prometheus
+    networks:
+      - phoenix-net
+    profiles:
+      - admin
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:latest
+    container_name: phoenix-otel
+    volumes:
+      - ./docker/monitoring/otel-config.yml:/etc/otel-collector-config.yml:ro
+    command: ["--config=/etc/otel-collector-config.yml"]
+    ports:
+      - "4317:4317" # OTLP gRPC
+      - "4318:4318" # OTLP HTTP
+    networks:
+      - phoenix-net
+    profiles:
+      - admin
+
+  tempo:
+    image: grafana/tempo:latest
+    container_name: phoenix-tempo
+    command: [ "-config.file=/etc/tempo.yaml" ]
+    volumes:
+      - ./docker/monitoring/tempo.yml:/etc/tempo.yaml:ro
+      - tempo-data:/var/tempo
+    ports:
+      - "3200:3200"   # tempo
+      - "14250:14250" # jaeger-grpc
+    networks:
+      - phoenix-net
+    profiles:
+      - admin
+
+  phoenix-lb:
+    image: nginx:alpine
+    container_name: phoenix-lb
+    volumes:
+      - ./docker/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    ports:
+      - "8000:8000"
+    networks:
+      - phoenix-net
+    profiles:
+      - dev
+      - test
+      - prod
+    restart: unless-stopped
+
+networks:
+  phoenix-net:
+    driver: bridge
+
+volumes:
+  pgdata:
+    driver: local
+  redisdata:
+    driver: local
+  models:
+    driver: local
+  huggingface-cache:
+    driver: local
+  pgadmindata:
+    driver: local
+  prometheus-data:
+    driver: local
+  grafana-data:
+    driver: local
+  tempo-data:
+    driver: local

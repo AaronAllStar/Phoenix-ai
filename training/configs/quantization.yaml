@@ -1,0 +1,75 @@
+# =============================================================================
+# Phoenix AaaS — Model Quantization Profiles
+# =============================================================================
+
+profiles:
+  # Development: fastest inference, lower quality
+  dev:
+    method: q4_k_m
+    context_size: 4096
+    rope_freq_base: 10000
+    rope_freq_scale: 1.0
+    use_mmap: true
+    use_mlock: false
+    n_batch: 512
+    
+  # Production: balanced quality/speed
+  prod:
+    method: q5_k_m
+    context_size: 8192
+    rope_freq_base: 10000
+    rope_freq_scale: 1.0
+    use_mmap: true
+    use_mlock: true
+    n_batch: 1024
+    
+  # High quality: maximum fidelity
+  hq:
+    method: q6_k
+    context_size: 16384
+    rope_freq_base: 10000
+    rope_freq_scale: 1.0
+    use_mmap: true
+    use_mlock: true
+    n_batch: 2048
+
+# Per-expert context sizing
+expert_context:
+  executive_assistant:
+    context_size: 4096
+    max_output_tokens: 1024
+    rationale: "Short-form outputs: summaries, emails, priorities"
+  
+  logistics:
+    context_size: 6144
+    max_output_tokens: 2048
+    rationale: "Medium context for inventory tables and routing data"
+  
+  data_analysis:
+    context_size: 8192
+    max_output_tokens: 4096
+    rationale: "Large context for datasets, statistical summaries, chart specs"
+  
+  risk_compliance:
+    context_size: 4096
+    max_output_tokens: 1024
+    rationale: "Focused outputs: risk scores, compliance checklists"
+  
+  strategic_planning:
+    context_size: 8192
+    max_output_tokens: 2048
+    rationale: "Scenario analysis requires extended reasoning chains"
+
+# KV Cache optimization
+kv_cache:
+  enabled: true
+  type: memory
+  max_cache_size_mb: 2048
+  eviction_policy: lru
+  persist_to_disk: true
+  cache_dir: ./cache/kv
+  # Prefix caching for repeated system prompts
+  prefix_cache:
+    enabled: true
+    max_prefixes: 100
+    ttl_seconds: 3600
